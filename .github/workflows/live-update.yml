@@ -1,17 +1,27 @@
 name: Public signed app update acceptance
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [Android verification]
+    branches: [main]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   actual-update:
-    if: github.ref == 'refs/heads/main' && github.repository == 'tbols2721/app-update-center'
+    if: github.ref == 'refs/heads/main' && github.repository == 'tbols2721/app-update-center' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main'))
     name: Actual signed public APK update and decline
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with: {persist-credentials: false}
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      - name: Verify exact checkout matches workflow source
+        env:
+          SOURCE: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE" && test "$SOURCE" = "$GITHUB_SHA"
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with: {distribution: temurin, java-version: '17'}
       - run: tests/install-sdk-ci.sh

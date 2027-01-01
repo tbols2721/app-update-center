@@ -23,6 +23,8 @@ jobs:
         run: |
           python3 tests/verify-source.py
           tests/test-policy.sh
+          python3 tests/test-release-bundle.py
+          tests/test-release-plan.sh
       - name: Verify wrapper and scan source/history for secrets
         run: |
           echo '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
@@ -37,6 +39,8 @@ jobs:
       - run: tests/install-sdk-ci.sh
       - name: Build and lint with strict dependency verification
         run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleRelease
+      - name: Synthetic signing and wrong identity rejection (no production secrets)
+        run: tests/test-release-signature.sh app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Inspect APK permissions and manifest
         run: |
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
