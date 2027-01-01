@@ -22,7 +22,9 @@ Corrected exact public main `e1dfa238` passed Android verification (source tests
 The strict source build creates one debug APK per CI run attempt, after lint,
 dependency verification and APK permission checks. The debug manifest binds
 its exact checked-out source, run ID, attempt, byte length, SHA-256, package,
-version and single verified Android debug certificate. Both foreground smoke
+version and single verified Android debug certificate. Its fingerprint must
+match the public debug variant certificate from the same Gradle signing report;
+no debug or production keystore is read or uploaded. Both foreground smoke
 and main live-update acceptance consume that exact artifact, not a second
 Gradle build. They use a read-only Actions token for the fixed repository's
 API; the live gate additionally requires a successful exact protected-main

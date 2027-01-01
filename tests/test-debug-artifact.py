@@ -73,6 +73,21 @@ class Handoff(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.archive_contents(bad,other,SOURCE,RUN,ATTEMPT)
 
+    def test_agp_report_exact_debug_certificate(self):
+        digest=':'.join(['AB']*32)
+        block=f'Variant: debug\nConfig: debug\nStore: /disposable/nondefault/debug.keystore\nAlias: AndroidDebugKey\nSHA-256: {digest}\n'
+        valid='> Task :app:signingReport\n'+block+'----------\nVariant: release\nConfig: null\n'
+        self.assertEqual(m.debug_report_certificate(valid),'ab'*32)
+        m.verify_debug_report(valid,'ab'*32)
+        with self.assertRaises(ValueError):
+            m.verify_debug_report(valid,'cd'*32)
+        self.assertEqual(m.debug_report_certificate(valid.replace('\n','\r\n')),'ab'*32)
+        for bad in [valid.replace('Config: debug','Config: release'),valid.replace('AndroidDebugKey','ReleaseKey'),
+                    valid.replace(digest,'xyz'),valid+block,valid.replace('SHA-256:',f'SHA-256: {digest}\nSHA-256:'),
+                    valid.replace('Variant: debug','Variant: other'),valid.replace('Config: debug','Config: debug\nError: broken')]:
+            with self.assertRaises(ValueError):
+                m.debug_report_certificate(bad)
+
     def test_manifest_negatives(self):
         meta,_,a=fixture()
         for key,value in [('schema',True),('source','d'*40),('run',124),('attempt',1),('stage','signed'),

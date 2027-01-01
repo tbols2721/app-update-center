@@ -43,7 +43,9 @@ jobs:
           for mode in dir git; do "$scanner/gitleaks" "$mode" . --redact --no-banner --config "$scanner/config.toml" --gitleaks-ignore-path "$scanner/empty.ignore" --ignore-gitleaks-allow; done
       - run: tests/install-sdk-ci.sh
       - name: Build and lint with strict dependency verification
-        run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleRelease
+        run: |
+          set -euo pipefail
+          ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleRelease :app:signingReport | tee "$RUNNER_TEMP/debug-signing-report.txt"
       - name: Synthetic signing and wrong identity rejection (no production secrets)
         run: tests/test-release-signature.sh app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Inspect APK permissions and manifest
@@ -56,7 +58,7 @@ jobs:
           grep -F "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" "$RUNNER_TEMP/actual-permissions.txt"
           test "$(grep -c '^uses-permission:' "$RUNNER_TEMP/actual-permissions.txt")" = 2
       - name: Bind debug build to exact CI source and identity
-        run: python3 tests/debug-artifact.py create app/build/outputs/apk/debug/app-debug.apk debug-out
+        run: python3 tests/debug-artifact.py create app/build/outputs/apk/debug/app-debug.apk debug-out "$RUNNER_TEMP/debug-signing-report.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         id: upload-debug
         with:

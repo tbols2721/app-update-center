@@ -154,6 +154,30 @@ def apk_identity(path):
     return dict(package=package,version=version,version_code=int(code),certificate=cert[0])
 
 
+def debug_report_certificate(report):
+    """Strictly parse the public AGP signing report from the same build invocation."""
+    variants=list(re.finditer(r'^Variant: ([^\r\n]+)\r?$',report,re.M))
+    matches=[i for i,v in enumerate(variants) if v.group(1)=='debug']
+    require(len(matches)==1,'Expected one AGP debug variant')
+    i=matches[0]
+    block=report[variants[i].end():variants[i+1].start() if i+1<len(variants) else len(report)]
+    require(not re.search(r'^Error:',block,re.M) and
+            re.findall(r'^Config: ([^\r\n]+)\r?$',block,re.M)==['debug'],
+            'Expected AGP debug configuration')
+    aliases=re.findall(r'^Alias: ([^\r\n]+)\r?$',block,re.M)
+    require(len(aliases)==1 and aliases[0].casefold()=='androiddebugkey',
+            'Unexpected AGP debug alias')
+    digest=re.findall(r'^SHA-256: ([^\r\n]+)\r?$',block,re.M)
+    require(len(digest)==1 and re.fullmatch(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}',digest[0]),
+            'Invalid AGP debug certificate digest')
+    return hexsha(digest[0].replace(':','').lower(),64)
+
+
+def verify_debug_report(report, expected):
+    require(debug_report_certificate(report)==hexsha(expected,64),
+            'APK does not match this CI build debug certificate')
+
+
 def manifest_for(data, source, run, attempt, identity):
     require(0<len(data)<=MAX_APK,'Debug APK size outside bound')
     hexsha(source,40)
@@ -204,13 +228,11 @@ def main():
         require(0<path.stat().st_size<=MAX_APK,'Debug APK size outside bound')
         data=path.read_bytes()
         identity=apk_identity(path)
-        # The standard, ephemeral Gradle debug keystore is never uploaded.
-        # Export only its public certificate and confirm the APK was signed by it.
-        public_cert=subprocess.run(['keytool','-exportcert','-keystore',str(pathlib.Path.home()/'.android/debug.keystore'),
-                                    '-alias','androiddebugkey','-storepass','android'],
-                                   check=True,capture_output=True,timeout=30).stdout
-        require(hashlib.sha256(public_cert).hexdigest()==identity['certificate'],
-                'APK does not match this CI runner debug certificate')
+        # AGP's signingReport is the public certificate identity of the actual
+        # debug variant. Hosted runners can use nondefault keystore paths.
+        report=pathlib.Path(sys.argv[4])
+        require(0<report.stat().st_size<=1024*1024,'Signing report size outside bound')
+        verify_debug_report(report.read_text(),identity['certificate'])
         meta=manifest_for(data,source,env_id('GITHUB_RUN_ID'),env_id('GITHUB_RUN_ATTEMPT'),identity)
         dest.mkdir(mode=0o700)
         (dest/APK).write_bytes(data)
