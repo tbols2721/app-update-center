@@ -9,9 +9,9 @@ A local Android testing utility for five open-source/public-release applications
 - **Update all installed apps** queues the included apps already installed. Uncheck an app to skip it. An absent app is never included in this batch.
 - Select an individual app to update; installing an absent app requires an additional explicit confirmation.
 - On the first requested install, Android may require permission to install from this source. Enable it only if you trust this updater. Return and select the update again.
-- Confirm each Android prompt. A decline or failure stops the active installation queue; cancel stops subsequent work. Leaving the app while downloading cancels the uncommitted operation. The OS controls any already-committed transaction.
+- Confirm each Android prompt. A decline or failure stops the active installation queue; cancel stops subsequent work. Leaving the app while downloading cancels the uncommitted operation. Android controls any already-committed transaction, which may finish after cancellation or approval.
 
-Downloads are verified against public release digests, published checksum files, metadata where present, pinned signing identities and the currently installed package. Android independently verifies signatures and compatibility when committing installation. No downgrade, uninstall, arbitrary APK URL, account, device-admin, root, accessibility or background process is used.
+Downloads are verified against public release digests, published checksum files, metadata where present, pinned signing identities and the currently installed package. Android independently verifies signatures and compatibility when committing installation. The updater rejects non-increasing versions at its local checks; a concurrent external update can race those checks, and Android applies its own signature and downgrade policy. No uninstall, arbitrary APK URL, account, device-admin, root, accessibility or background process is used.
 
 ## Build and test
 
