@@ -36,6 +36,8 @@ def wait_text(predicate,seconds=90,click=False,stage="UI stage"):
  except (OSError,subprocess.SubprocessError,KeyError) as e:print('Diagnostic capture unavailable:',type(e).__name__,flush=True)
  raise AssertionError('Expected UI stage not observed: '+stage)
 def text_is(s):return lambda n:n.attrib.get('text','').casefold()==s.casefold()
+def app_exact(s):return lambda n:n.attrib.get('package')==UPDATER and n.attrib.get('text','')==s
+def app_line(s):return lambda n:n.attrib.get('package')==UPDATER and s in n.attrib.get('text','').splitlines()
 def version():
  details=adb('shell','dumpsys','package',TARGET);m=re.search(r'versionCode=(\d+)',details);assert m;first=re.search(r'firstInstallTime=([^\n]+)',details);assert first;return int(m.group(1)),first.group(1).strip()
 def open_app():adb('shell','am','start','-W','-n',UPDATER+'/.MainActivity');wait_text(text_is('App Update Center'))
@@ -60,9 +62,13 @@ with tempfile.TemporaryDirectory() as tmp:
   wait_text(text_is('Allow from this source'),click=True,stage='visible unknown-source permission')
   adb('shell','input','keyevent','4');wait_text(text_is('App Update Center'),stage='return from settings')
   request();wait_text(system_button({'Cancel'}),seconds=240,click=True,stage='decline Android package confirmation')
- wait_text(lambda n:'Install declined' in n.attrib.get('text',''),seconds=60,stage='decline callback and no version change');assert version()==before
+ wait_text(app_exact('Queue stopped · 0 updated · 0 no newer release · 0 remaining not started. Android declined or aborted installation'),seconds=60,stage='decline callback and stopped queue with zero updates')
+ wait_text(app_line('Android declined or aborted installation'),stage='declined Mappa card')
+ assert not any(app_line('Updated · Android confirmed')(n) for n in nodes()), 'Decline must not report update success'
+ assert version()==before
  request();wait_text(system_button({'Update','Install'}),seconds=240,click=True,stage='approve Android package confirmation')
- wait_text(lambda n:'Android confirmed' in n.attrib.get('text',''),seconds=90,stage='installed signer/identity callback')
+ wait_text(app_line('Updated · Android confirmed'),seconds=90,stage='installed signer/identity callback')
+ wait_text(app_exact('Queue complete · 1 updated · 0 no newer release · 0 remaining not started.'),stage='queue complete with one verified update')
  after=version();assert after[0]>before[0] and after[1]==before[1]
  path=adb('shell','pm','path',TARGET).splitlines()[0].removeprefix('package:');assert path.endswith('/base.apk')
  installed=pathlib.Path(tmp)/'installed.apk';adb('pull',path,str(installed));check_cert(installed)
