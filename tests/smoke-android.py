@@ -46,7 +46,14 @@ def wait_ready(stage):
        'keeps stopping' in t or 'has stopped' in t or t=='android install permission' for t in labels)
    bad_pkg=any(n.attrib.get('package','').endswith(('permissioncontroller','packageinstaller'))
                for n in last if n.attrib.get('text'))
-   if bad_label or bad_pkg:
+   # Android's framework dialogs expose alert/parent/button panels (or a
+   # dialog class). Ordinary SystemUI status/navigation chrome has none.
+   modal_ids={'alertTitle','parentPanel','contentPanel','buttonPanel','button1','button2','button3'}
+   foreign_modal=any(n.attrib.get('package') in ('android','com.android.systemui')
+      and (n.attrib.get('resource-id','').rsplit('/',1)[-1] in modal_ids
+           or n.attrib.get('class','').endswith(('Dialog','AlertDialog')))
+      for n in last)
+   if bad_label or bad_pkg or foreign_modal:
     readiness_diagnostics(stage,last)
     raise AssertionError('Unexpected crash/ANR/permission dialog before app ready')
    remaining=max(0.1,deadline-time.monotonic())
@@ -55,9 +62,25 @@ def wait_ready(stage):
             if re.search(r'\b(?:topResumedActivity|mResumedActivity)\s*[:=]',line)]
    top=[line for line in resumed if re.search(r'\btopResumedActivity\s*[:=]',line)]
    relevant=top or resumed
-   foreground=len(relevant)==1 and bool(re.search(r'\b'+re.escape(pkg)+r'/\.MainActivity\b',relevant[0]))
+   component=re.escape(pkg)+r'/(?:\.MainActivity|'+re.escape(pkg)+r'\.MainActivity)'
+   foreground=len(relevant)==1 and bool(re.search(r'(?:^|\s)'+component+r'(?=\s|})',relevant[0]))
    title=any(n.attrib.get('text')=='App Update Center' and n.attrib.get('package')==pkg for n in last)
-   if foreground and title:
+   remaining=max(0.1,deadline-time.monotonic())
+   windows=adb('shell','dumpsys','window','displays',timeout=min(5,remaining))
+   focus=re.findall(r'^\s*mCurrentFocus=Window\{[^}]*?\bu[0-9]+\s+([^}]+)}\s*$',windows,re.M)
+   app_focus=len(focus)==1 and bool(re.fullmatch(component,focus[0]))
+   # A foreign focused framework/SystemUI window above the already-resumed
+   # app is not a ready app. Fail closed on a modal, but do not confuse
+   # ordinary status/navigation chrome with a dialog.
+   if foreground and title and len(focus)==1 and not app_focus:
+    focused=focus[0]
+    chrome=bool(re.fullmatch(r'(?:StatusBar|NavigationBar[0-9]*)',focused))
+    system=bool(re.match(r'(?:android|com\.android\.systemui)(?:/|:|\s|$)',focused))
+    named_modal=bool(re.search(r'(?:dialog|security|permission|not responding|stopped)',focused,re.I))
+    if not chrome and (system or named_modal):
+     readiness_diagnostics(stage,last)
+     raise AssertionError('Unexpected foreign focused system/security dialog')
+   if foreground and title and app_focus:
     return
   except (subprocess.SubprocessError,ET.ParseError):
    pass
