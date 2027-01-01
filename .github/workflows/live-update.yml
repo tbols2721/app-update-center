@@ -25,3 +25,10 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: timeout --signal=TERM --kill-after=15s 12m python3 tests/live-update-android.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: public-disposable-emulator-diagnostics
+          path: ${{ runner.temp }}/update-center-failed-ui/
+          if-no-files-found: ignore
+          retention-days: 2
