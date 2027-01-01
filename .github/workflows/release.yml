@@ -1,0 +1,213 @@
+name: Signed Android release
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Public signed app update acceptance]
+    branches: [main]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: update-center-signed-main-release
+  cancel-in-progress: false
+jobs:
+  verified-unsigned:
+    if: github.repository == 'tbols2721/app-update-center' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'workflow_run' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main'))
+    name: Verified main unsigned APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      REPO: ${{ github.repository }}
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
+      eligible: ${{ steps.plan.outputs.eligible }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Verify exact tested main and bootstrap certificate pin
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          release/verify-main.sh
+          test -s gradle/verification-metadata.xml
+          [[ "$(cat release/signing-cert.sha256)" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha=%s\n' "$SOURCE" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: ./tests/install-sdk-ci.sh
+      - name: Plan version before any signing secrets
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release-out
+          eligible="$(release/plan.sh release-out)"
+          [[ "$eligible" == true || "$eligible" == false ]]
+          printf 'eligible=%s\n' "$eligible" >> "$GITHUB_OUTPUT"
+      - name: Build unsigned app without signing secrets
+        if: steps.plan.outputs.eligible == 'true'
+        run: |
+          ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleRelease
+          release/inspect-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk unsigned
+          tests/test-release-signature.sh app/build/outputs/apk/release/app-release-unsigned.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk release-out/unsigned.apk
+          python3 release/bundle.py create unsigned release-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        if: steps.plan.outputs.eligible == 'true'
+        with:
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 2
+  sign:
+    name: Dedicated Android signer
+    needs: verified-unsigned
+    if: github.repository == 'tbols2721/app-update-center' && github.ref == 'refs/heads/main' && needs.verified-unsigned.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: app-update-center-release
+    permissions:
+      contents: read
+      actions: read
+    env:
+      REPO: ${{ github.repository }}
+      SOURCE: ${{ needs.verified-unsigned.outputs.source }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: ./tests/install-sdk-ci.sh
+      - name: Require one exact artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.verified-unsigned.outputs.artifact }}
+        run: release/validate-artifact-id.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.verified-unsigned.outputs.artifact }}
+          path: unsigned-artifact
+          # The pinned ID mode otherwise adds the artifact-name subdirectory.
+          # Single numeric ID validated above; do not merge multiple artifacts.
+          merge-multiple: true
+      - name: Validate actual exact unsigned artifact before secret step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          release/verify-main.sh
+          python3 release/bundle.py verify unsigned unsigned-artifact
+          [[ "$(release/plan.sh plan-only unsigned-artifact/plan.json)" == true ]]
+          release/inspect-apk.sh unsigned-artifact/unsigned.apk unsigned
+          mkdir signed-out
+          cp unsigned-artifact/plan.json signed-out/plan.json
+          if [ -f unsigned-artifact/previous.apk ]; then cp unsigned-artifact/previous.apk signed-out/previous.apk; fi
+      - name: Sign with dedicated app key and verify certificate
+        env:
+          UPDATE_CENTER_KEYSTORE_B64: ${{ secrets.UPDATE_CENTER_KEYSTORE_B64 }}
+          UPDATE_CENTER_KEYSTORE_PASSWORD: ${{ secrets.UPDATE_CENTER_KEYSTORE_PASSWORD }}
+        run: release/sign.sh unsigned-artifact/unsigned.apk signed-out/signed.apk
+      - run: python3 release/bundle.py create signed signed-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signed-out/
+          if-no-files-found: error
+          retention-days: 2
+  signed-smoke:
+    name: Exact signed APK emulator smoke
+    needs: [verified-unsigned,sign]
+    if: github.repository == 'tbols2721/app-update-center' && github.ref == 'refs/heads/main' && needs.sign.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      REPO: ${{ github.repository }}
+      SOURCE: ${{ needs.verified-unsigned.outputs.source }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Require one exact artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.sign.outputs.artifact }}
+        run: release/validate-artifact-id.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          path: signed-artifact
+          # The pinned ID mode otherwise adds the artifact-name subdirectory.
+          # Single numeric ID validated above; do not merge multiple artifacts.
+          merge-multiple: true
+      - run: ./tests/install-sdk-ci.sh
+      - name: Verify signed artifact and exact tested main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          release/verify-main.sh
+          python3 release/bundle.py verify signed signed-artifact
+          release/inspect-apk.sh signed-artifact/signed.apk signed
+      - run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: timeout --signal=TERM --kill-after=15s 15m release/signed-smoke.sh
+  publish:
+    name: Publish verified immutable Android release
+    needs: [verified-unsigned,sign,signed-smoke]
+    if: github.repository == 'tbols2721/app-update-center' && github.ref == 'refs/heads/main' && needs.signed-smoke.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      REPO: ${{ github.repository }}
+      SOURCE: ${{ needs.verified-unsigned.outputs.source }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Require one exact artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.sign.outputs.artifact }}
+        run: release/validate-artifact-id.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          path: signed-artifact
+          # The pinned ID mode otherwise adds the artifact-name subdirectory.
+          # Single numeric ID validated above; do not merge multiple artifacts.
+          merge-multiple: true
+      - run: ./tests/install-sdk-ci.sh
+      - name: Verify and publish without signing secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          release/verify-main.sh
+          python3 release/bundle.py verify signed signed-artifact
+          release/inspect-apk.sh signed-artifact/signed.apk signed
+          release/publish.sh signed-artifact/signed.apk signed-artifact/plan.json
