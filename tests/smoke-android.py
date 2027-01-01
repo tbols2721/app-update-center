@@ -91,14 +91,75 @@ wait_ready('initial launch')
 assert 'App Update Center' in texts()
 assert 'Update all installed apps' in texts()
 assert 'Check releases' in texts()
-assert 'Mappa Verbi' in texts()
-assert 'Not installed' in texts()
 # Clean device: all managed apps absent. Bulk action is disabled; an absent-app
 # action requires its own explicit confirmation. No installation or permission prompt.
 def get(label):return next((n for n in tree().iter('node') if n.attrib.get('text')==label),None)
 def tap(node):
  import re
  x1,y1,x2,y2=map(int,re.findall(r'\d+',node.attrib['bounds']));adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+# Offline packaged history, exact current installed code/version and app-owned close.
+def check_history():
+ root=tree()
+ buttons=[n for n in root.iter('node') if n.attrib.get('text')=="What's new"
+          and n.attrib.get('package')==pkg and n.attrib.get('class')=='android.widget.Button'
+          and n.attrib.get('enabled')=='true']
+ assert len(buttons)==1, 'Expected exact enabled local history button'
+ tap(buttons[0])
+ deadline=time.monotonic()+15;last=None
+ while time.monotonic()<deadline:
+  try:
+   remaining=max(.1,deadline-time.monotonic())
+   adb('shell','uiautomator','dump','/sdcard/update-center-test.xml',timeout=min(10,remaining))
+   remaining=max(.1,deadline-time.monotonic())
+   last=list(ET.fromstring(adb('shell','cat','/sdcard/update-center-test.xml',timeout=min(5,remaining))).iter('node'))
+  except (subprocess.SubprocessError,ET.ParseError):continue
+  if any(n.attrib.get('text')=="What's new in App Update Center" and n.attrib.get('package')==pkg for n in last):break
+  time.sleep(.5)
+ else:raise AssertionError('Offline changelog dialog not observed')
+ installed=adb('shell','dumpsys','package',pkg)
+ version=re.search(r'(?m)^\s*versionName=([^\r\n]+)$',installed);code=re.search(r'\bversionCode=(\d+)',installed)
+ assert version and code
+ history=[n.attrib.get('text','') for n in last if n.attrib.get('package')==pkg and n.attrib.get('text','').startswith('Installed version ')]
+ assert len(history)==1 and history[0].startswith('Installed version '+version[1]+' ('+code[1]+')')
+ canonical=pathlib.Path('CHANGELOG.md').read_text()
+ for note in canonical.splitlines():
+  if note.startswith('- '):assert note in history[0], 'Bundled history lost a reviewed release note'
+ assert 'Version 0.1.0 (1)' in history[0]
+ close=[n for n in last if n.attrib.get('text','').casefold()=='close' and n.attrib.get('package')==pkg
+        and n.attrib.get('resource-id')=='android:id/button1' and n.attrib.get('class')=='android.widget.Button'
+        and n.attrib.get('enabled')=='true']
+ assert len(close)==1
+ tap(close[0])
+ wait_ready('offline changelog closed')
+# Explicitly exercise disconnected rendering on this disposable emulator.
+# Verify transport state and default-network removal; restore the previous
+# radio settings even if the UI assertion fails, before live acceptance runs.
+def default_network():
+ result=adb('shell','dumpsys','connectivity')
+ matches=re.findall(r'^\s*Active default network:\s*(none|[0-9]+)\s*$',result,re.M|re.I)
+ assert len(matches)==1,'Unable to establish actual emulator network state'
+ return matches[0].casefold()
+def wait_network(offline):
+ deadline=time.monotonic()+20
+ while time.monotonic()<deadline:
+  if (default_network()=='none')==offline:return
+  time.sleep(.5)
+ raise AssertionError('Disposable emulator network state did not settle')
+def check_history_disconnected():
+ wifi=adb('shell','settings','get','global','wifi_on').strip()
+ data=adb('shell','settings','get','global','mobile_data').strip()
+ assert wifi in ('0','1') and data in ('0','1'),'Unknown disposable radio state'
+ initially_offline=default_network()=='none'
+ try:
+  adb('shell','svc','wifi','disable')
+  adb('shell','svc','data','disable')
+  wait_network(True)
+  check_history()
+ finally:
+  adb('shell','svc','wifi','enable' if wifi=='1' else 'disable')
+  adb('shell','svc','data','enable' if data=='1' else 'disable')
+  wait_network(initially_offline)
+check_history_disconnected()
 batch=get('Update all installed apps');assert batch is not None and batch.attrib.get('enabled')=='false'
 assert any('5 not installed' in t and '0 installed apps selected' in t for t in texts())
 tap(batch)
@@ -169,6 +230,8 @@ before=capture_disposable(before_root)
 if not revealed:
  foreground_dialog_failure(initial,before)
  raise AssertionError('Exact enabled Mappa button could not be safely revealed after at most four scroll gestures')
+assert any(n.attrib.get('text')=='Mappa Verbi' and n.attrib.get('package')==pkg for n in before_root.iter('node')) or any(n.attrib.get('content-desc')=='Install this app…: Mappa Verbi' and n.attrib.get('package')==pkg for n in before_root.iter('node'))
+assert any('Not installed' in n.attrib.get('text','') and n.attrib.get('package')==pkg for n in before_root.iter('node'))
 print('Before single tap: exact safely revealed Mappa button',describe(exact[0]),flush=True)
 print('Before single tap: scroll viewport',describe(scrolls[0]),'density',density,flush=True)
 tap(exact[0])
@@ -217,4 +280,5 @@ adb('shell','am','force-stop',pkg)
 adb('shell','am','start','-W','-n',pkg+'/.MainActivity')
 wait_ready('restart')
 assert 'App Update Center' in texts()
+check_history()
 print('Real Android emulator launch, no-app batch boundary and restart verified')

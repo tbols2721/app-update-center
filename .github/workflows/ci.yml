@@ -25,6 +25,8 @@ jobs:
       - name: Verify local source boundary and trust policy
         run: |
           python3 tests/verify-source.py
+          python3 release/changelog.py
+          python3 tests/test-changelog.py
           tests/test-policy.sh
           python3 tests/test-release-bundle.py
           python3 tests/test-debug-artifact.py
@@ -52,6 +54,8 @@ jobs:
         run: |
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           apk=app/build/outputs/apk/debug/app-debug.apk
+          python3 release/changelog.py --apk "$apk"
+          python3 release/changelog.py --apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$aapt" dump badging "$apk" | grep -F "package: name='io.github.tbols2721.appupdatecenter'"
           "$aapt" dump permissions "$apk" | sort > "$RUNNER_TEMP/actual-permissions.txt"
           grep -F "uses-permission: name='android.permission.INTERNET'" "$RUNNER_TEMP/actual-permissions.txt"

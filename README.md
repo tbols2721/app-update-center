@@ -5,6 +5,7 @@ A local Android testing utility for five open-source/public-release applications
 ## Use
 
 - Open the app. It reads version and signing identity for its five fixed package names on your device. It does not enumerate other apps.
+- **What's new** opens the installed updater version and reviewed release history. This view is available offline and never contacts GitHub.
 - **Check releases** checks the five public repositories and verifies their release checksum and available version metadata. The dashboard shows the installed version, last checked published version, and whether an update is ready, needs verification, is current, is blocked, or had a check failure. A failed or stale check does not authorize installation. Waylog has no release version-code metadata; its numeric update eligibility is verified from the downloaded APK. An internet connection is required; without it, installed versions are still available locally.
 - **Update all installed apps** queues selected eligible installed apps for fresh checks. The action is disabled when no eligible installed app is selected. An absent app is never included in this batch. Current or newer installed versions known from verified release metadata, and blocked identities, are not queued. A check failure stops the queue; results remain visible per app.
 - Select an individual app to update; installing an absent app requires an additional explicit confirmation.
@@ -25,4 +26,4 @@ tests/test-policy.sh
 
 The initial source candidate was validated on CPU with synthetic hostile metadata and five actual public release archives. Native compilation, emulator install/update/cancellation and a future signed release must pass the hosted gates before the application is suitable for device testing. No claim of untested device behavior is made.
 
-See [security](docs/security.md), [release trust inventory](docs/trust-inventory.md), [pipeline](PIPELINE.md), and [testing](docs/testing.md).
+See [changelog](CHANGELOG.md), [security](docs/security.md), [release trust inventory](docs/trust-inventory.md), [pipeline](PIPELINE.md), and [testing](docs/testing.md).
