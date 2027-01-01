@@ -91,3 +91,10 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: timeout --signal=TERM --kill-after=15s 5m python3 tests/smoke-android.py app-debug.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: foreground-smoke-disposable-diagnostics
+          path: ${{ runner.temp }}/update-center-smoke-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 2

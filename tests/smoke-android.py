@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Disposable emulator only; no account or actual release network fetch."""
-import subprocess,sys,time,xml.etree.ElementTree as ET
+import os,pathlib,re,subprocess,sys,time,xml.etree.ElementTree as ET
 serial='emulator-5554'
 devices=subprocess.check_output(['adb','devices'],text=True,timeout=15).splitlines()[1:]
 assert [row.split() for row in devices if row.strip()]==[[serial,'device']], 'requires exactly one disposable emulator'
-def adb(*args):return subprocess.run(['adb','-s',serial,*args],capture_output=True,text=True,check=True,timeout=25).stdout
+def adb(*args,timeout=25):return subprocess.run(['adb','-s',serial,*args],capture_output=True,text=True,check=True,timeout=timeout).stdout
 pkg='io.github.tbols2721.appupdatecenter'
 apk=sys.argv[1]
+assert os.environ.get('GITHUB_ACTIONS')=='true' and adb('shell','getprop','ro.kernel.qemu').strip()=='1','Hosted disposable emulator only'
 adb('install','-r',apk)
 adb('shell','am','start','-W','-n',pkg+'/.MainActivity')
 def tree():
@@ -15,6 +16,55 @@ def tree():
   except (subprocess.SubprocessError,ET.ParseError):time.sleep(1)
  raise RuntimeError('UI tree unavailable')
 def texts():return {n.attrib.get('text','') for n in tree().iter('node')}
+def readiness_diagnostics(stage,last):
+ print('Readiness failed:',stage,flush=True)
+ print('Last disposable emulator labels:',[
+  (n.attrib.get('text','')[:160],n.attrib.get('package','')[:160])
+  for n in last if n.attrib.get('text')][:40],flush=True)
+ try:
+  dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'update-center-smoke-diagnostics'
+  dest.mkdir(exist_ok=True)
+  png=subprocess.run(['adb','-s',serial,'exec-out','screencap','-p'],capture_output=True,check=True,timeout=10).stdout
+  if len(png)<=5*1024*1024:(dest/'screen.png').write_bytes(png)
+  adb('shell','uiautomator','dump','/sdcard/update-center-test.xml',timeout=10)
+  xml=adb('shell','cat','/sdcard/update-center-test.xml',timeout=5)
+  if len(xml.encode('utf-8'))<=256*1024:(dest/'hierarchy.xml').write_text(xml)
+ except (OSError,subprocess.SubprocessError,KeyError) as e:
+  print('Diagnostic capture unavailable:',type(e).__name__,flush=True)
+def wait_ready(stage):
+ deadline=time.monotonic()+60;last=[]
+ print('Waiting for exact app foreground:',stage,flush=True)
+ while time.monotonic()<deadline:
+  try:
+   remaining=max(0.1,deadline-time.monotonic())
+   adb('shell','uiautomator','dump','/sdcard/update-center-test.xml',timeout=min(10,remaining))
+   remaining=max(0.1,deadline-time.monotonic())
+   xml=adb('shell','cat','/sdcard/update-center-test.xml',timeout=min(5,remaining))
+   last=list(ET.fromstring(xml).iter('node'))
+   labels=[n.attrib.get('text','').casefold() for n in last]
+   bad_label=any("isn't responding" in t or "isn’t responding" in t or 'is not responding' in t or
+       'keeps stopping' in t or 'has stopped' in t or t=='android install permission' for t in labels)
+   bad_pkg=any(n.attrib.get('package','').endswith(('permissioncontroller','packageinstaller'))
+               for n in last if n.attrib.get('text'))
+   if bad_label or bad_pkg:
+    readiness_diagnostics(stage,last)
+    raise AssertionError('Unexpected crash/ANR/permission dialog before app ready')
+   remaining=max(0.1,deadline-time.monotonic())
+   activity=adb('shell','dumpsys','activity','activities',timeout=min(5,remaining))
+   resumed=[line for line in activity.splitlines()
+            if re.search(r'\b(?:topResumedActivity|mResumedActivity)\s*[:=]',line)]
+   top=[line for line in resumed if re.search(r'\btopResumedActivity\s*[:=]',line)]
+   relevant=top or resumed
+   foreground=len(relevant)==1 and bool(re.search(r'\b'+re.escape(pkg)+r'/\.MainActivity\b',relevant[0]))
+   title=any(n.attrib.get('text')=='App Update Center' and n.attrib.get('package')==pkg for n in last)
+   if foreground and title:
+    return
+  except (subprocess.SubprocessError,ET.ParseError):
+   pass
+  time.sleep(min(1,max(0,deadline-time.monotonic())))
+ readiness_diagnostics(stage,last)
+ raise AssertionError('Exact app foreground/title not observed within 60 seconds: '+stage)
+wait_ready('initial launch')
 assert 'App Update Center' in texts()
 assert 'Update all installed apps' in texts()
 assert 'Check releases' in texts()
@@ -67,5 +117,6 @@ if batch is None:
 assert batch is not None and batch.attrib.get('enabled')=='false'
 adb('shell','am','force-stop',pkg)
 adb('shell','am','start','-W','-n',pkg+'/.MainActivity')
+wait_ready('restart')
 assert 'App Update Center' in texts()
 print('Real Android emulator launch, no-app batch boundary and restart verified')
