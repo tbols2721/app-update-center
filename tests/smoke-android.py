@@ -43,8 +43,20 @@ assert individual is not None and individual.attrib.get('enabled')=='true' and i
 tap(individual)
 assert get('Install Mappa Verbi?') is not None
 assert get('Android install permission') is None
-decline=get('Cancel');assert decline is not None;tap(decline)
+# Android may capitalize AlertDialog button text. Require its actual negative
+# button in this app's same dialog hierarchy, never a generic system prompt.
+dialog=list(tree().iter('node'))
+assert any(n.attrib.get('text')=='Install Mappa Verbi?' and n.attrib.get('package')==pkg for n in dialog)
+declines=[n for n in dialog if n.attrib.get('text','').casefold()=='cancel'
+          and n.attrib.get('package')==pkg and n.attrib.get('resource-id')=='android:id/button2'
+          and n.attrib.get('class')=='android.widget.Button' and n.attrib.get('enabled')=='true']
+assert len(declines)==1, ('Expected exact app dialog negative button',
+    [(n.attrib.get('text'),n.attrib.get('resource-id'),n.attrib.get('class'),n.attrib.get('package'))
+     for n in dialog if n.attrib.get('text')][:40])
+tap(declines[0])
 assert get('Install Mappa Verbi?') is None
+assert get('Android install permission') is None
+assert 'package:io.github.tbols2721.mappaverbi' not in adb('shell','pm','list','packages','io.github.tbols2721.mappaverbi').splitlines()
 batch=get('Update all installed apps')
 if batch is None:
  scroll=next(n for n in tree().iter('node') if n.attrib.get('scrollable')=='true')
