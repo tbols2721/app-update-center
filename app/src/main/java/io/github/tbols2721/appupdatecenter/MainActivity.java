@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private Runnable committedCancelDeadline;
     private final Handler clock=new Handler(Looper.getMainLooper());
     private final Runnable updateClock=new Runnable(){public void run(){if(!destroyed&&resumed){if(!busy&&!checking)refresh();clock.postDelayed(this,60000);}}};
-    private TextView headline; private Button all,check,cancel; private ProgressBar progress;
+    private TextView headline; private Button all,check,cancel,whatsNew; private ProgressBar progress;
     private volatile ReleaseClient client; private boolean resumed, destroyed, busy, checking, cancelled, advance;
     private boolean allowNew; private ReleasePolicy.App current; private int session=-1; private String nonce;
     private PendingIntent callback; private Intent confirmation; private ReleasePolicy.Archive expected; private boolean confirmationLaunched;
@@ -55,6 +55,9 @@ public final class MainActivity extends Activity {
         TextView eyebrow=text("LOCAL  •  VERIFIED RELEASES",12,ACCENT);eyebrow.setLetterSpacing(.09f);add(content,eyebrow,4);
         TextView title=text("App Update Center",28,TEXT);title.setTypeface(null,Typeface.BOLD);title.setAccessibilityHeading(true);add(content,title,10);
         add(content,text("Five apps. One queue. Android approves each update.",16,MUTED),8);
+        whatsNew=button("What's new",false);
+        whatsNew.setOnClickListener(v->showChangelog());
+        add(content,whatsNew,8);
         headline=text(operationHeadline,14,TEXT);headline.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);add(content,headline,16);
         queueSummary=text("",14,MUTED);queueSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);add(content,queueSummary,6);
         progress=new ProgressBar(this);progress.setVisibility(View.GONE);add(content,progress,8);
@@ -70,6 +73,22 @@ public final class MainActivity extends Activity {
         }
         add(content,text("Checks and downloads contact only GitHub’s public release services. No account, analytics, background service or silent install. Existing data stays with the installed app if Android accepts its update.",13,MUTED),18);
         setContentView(scroll);
+    }
+    private void showChangelog(){
+        if(!resumed||destroyed||busy||checking)return;
+        String details;
+        try{
+            PackageInfo self=getPackageManager().getPackageInfo(getPackageName(),0);
+            details=Changelog.display(Changelog.read(getAssets().open("CHANGELOG.md")),self.versionName,self.getLongVersionCode());
+        }catch(Exception ignored){
+            details="Release history is unavailable for this installed version.";
+        }
+        ScrollView page=new ScrollView(this);
+        TextView notes=text(details,16,TEXT);
+        notes.setPadding(dp(24),dp(12),dp(24),dp(16));
+        page.addView(notes);
+        new AlertDialog.Builder(this).setTitle("What's new in App Update Center")
+            .setView(page).setPositiveButton("Close",null).show();
     }
     private static String safeVersion(String v){return v.matches("[A-Za-z0-9._+-]{1,40}")?v:"unknown";}
     private UpdateState.Snapshot snapshot(ReleasePolicy.App a){return latest.getOrDefault(a,UpdateState.Snapshot.empty());}
@@ -92,7 +111,7 @@ public final class MainActivity extends Activity {
             if(box.isChecked()&&UpdateState.queueEligible(k))eligible++;
         }
         queueSummary.setText(ready+" ready · "+needCheck+" need verification · "+currentCount+" no newer code\n"+absent+" not installed · "+issues+" installed apps need attention\n"+eligible+" installed apps selected for fresh verification");
-        all.setEnabled(idle&&eligible>0);check.setEnabled(idle);cancel.setEnabled(!idle&&!destroyed&&!cancelled);progress.setVisibility(idle?View.GONE:View.VISIBLE);
+        all.setEnabled(idle&&eligible>0);check.setEnabled(idle);whatsNew.setEnabled(idle);cancel.setEnabled(!idle&&!destroyed&&!cancelled);progress.setVisibility(idle?View.GONE:View.VISIBLE);
     }
     private void controls(){refresh();}
     private void refresh(){

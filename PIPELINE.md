@@ -37,3 +37,18 @@ previous attempt. This APK is a disposable test build: it cannot replace the
 separate production unsigned/signed release jobs, and no release signing
 secrets are available to these tests. The real OS decline, approval, upgrade,
 and first-install-time continuity assertions are unchanged.
+
+### Release history contract
+
+For each new release, increase the Gradle version and code and add its reviewed
+plain-language entry at the top of `CHANGELOG.md`. Copy the complete file to
+`app/src/main/assets/CHANGELOG.md`. The strict source and APK checks reject
+mismatched bytes, missing/current version mismatches, malformed notes, links,
+mentions, Markdown markup and non-ASCII text. Both the app and publisher use
+this locally bundled history; no runtime fetching or rendering of external
+release notes is introduced. The publisher verifies the signed APK's embedded
+copy against the source and verifies exact current notes in the draft before
+publication and in the published release afterward. Existing immutable releases
+remain unchanged (the first release predates this notes-body convention).
+The signed emulator gate additionally checks that an available previous signed
+updater installs in place and its original installation time remains unchanged.
