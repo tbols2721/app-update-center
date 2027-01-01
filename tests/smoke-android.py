@@ -103,18 +103,9 @@ batch=get('Update all installed apps');assert batch is not None and batch.attrib
 assert any('5 not installed' in t and '0 installed apps selected' in t for t in texts())
 tap(batch)
 assert get('Android install permission') is None
-individual=get('Install this app…')
-if individual is None:
- # Deferred card may be outside the viewport after the new status summary.
- # Use a small swipe derived from the actual scroll container, not fixed pixels.
- scroll=next(n for n in tree().iter('node') if n.attrib.get('scrollable')=='true')
- import re
- x1,y1,x2,y2=map(int,re.findall(r'\d+',scroll.attrib['bounds']))
- adb('shell','input','swipe',str((x1+x2)//2),str(y1+int((y2-y1)*.78)),str((x1+x2)//2),str(y1+int((y2-y1)*.40)),'500')
- individual=get('Install this app…')
-assert individual is not None and individual.attrib.get('enabled')=='true' and individual.attrib.get('content-desc')=='Install this app…: Mappa Verbi'
-# Diagnose small-viewport interaction using the actual hierarchy immediately
-# before the single tap. Do not retry/tap again or change the scroll behavior.
+# The actual 320x640 diagnostic showed the button behind the Android bottom
+# navigation scrim. Reveal the exact app-owned target with ordinary scrolling
+# before one tap, never tap inside the system navigation/status-bar margins.
 def capture_disposable(root):
  xml=ET.tostring(root,encoding='utf-8') if root is not None else b''
  png=b''
@@ -131,16 +122,55 @@ def foreground_dialog_failure(before,after):
  for stage,(xml,png) in [('before-tap',before),('after-tap',after)]:
   if xml:(dest/(stage+'.xml')).write_bytes(xml)
   if png:(dest/(stage+'.png')).write_bytes(png)
-before_root=tree()
-exact=[n for n in before_root.iter('node') if n.attrib.get('text')=='Install this app…'
-       and n.attrib.get('content-desc')=='Install this app…: Mappa Verbi'
-       and n.attrib.get('package')==pkg and n.attrib.get('enabled')=='true']
+def rect(node):
+ match=re.fullmatch(r'\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]',node.attrib.get('bounds',''))
+ if not match:raise AssertionError('Invalid UI bounds')
+ x1,y1,x2,y2=map(int,match.groups())
+ if not (x2>x1 and y2>y1):raise AssertionError('Empty UI bounds')
+ return x1,y1,x2,y2
+def safe_target(button,viewport,density):
+ bx1,by1,bx2,by2=button
+ x1,y1,x2,y2=viewport
+ min_px=(48*density+159)//160
+ # Require the entire reported button to be inside the middle 70% of
+ # the scroll viewport vertically and 90% horizontally. A clipped or
+ # nav-covered button cannot pass regardless of the displayed title.
+ return (bx2-bx1>=min_px and by2-by1>=min_px
+     and x1+(x2-x1)*.05<=bx1<bx2<=x1+(x2-x1)*.95
+     and y1+(y2-y1)*.15<=by1<by2<=y1+(y2-y1)*.85)
+density_info=adb('shell','wm','density')
+densities=re.findall(r'^(?:Physical|Override) density: ([0-9]+)$',density_info,re.M)
+assert 1<=len(densities)<=2 and 80<=int(densities[-1])<=1000,'Unexpected disposable emulator density'
+density=int(densities[-1])
+first_root=tree();initial=capture_disposable(first_root);before_root=first_root;exact=[];revealed=False
+for gesture_count in range(5): # at most four ordinary upward swipes
+ if gesture_count:before_root=tree()
+ exact=[n for n in before_root.iter('node') if n.attrib.get('text')=='Install this app…'
+        and n.attrib.get('content-desc')=='Install this app…: Mappa Verbi'
+        and n.attrib.get('package')==pkg and n.attrib.get('enabled')=='true']
+ scrolls=[n for n in before_root.iter('node') if n.attrib.get('scrollable')=='true'
+          and n.attrib.get('package')==pkg and n.attrib.get('class')=='android.widget.ScrollView'
+          and n.attrib.get('enabled')=='true']
+ print('Reveal attempt',gesture_count,'exact Mappa button(s)',[describe(n) for n in exact],
+       'scroll viewport(s)',[describe(n) for n in scrolls][:4],flush=True)
+ if len(exact)>1 or len(scrolls)!=1:break
+ try:
+  viewport=rect(scrolls[0])
+  if len(exact)==1 and safe_target(rect(exact[0]),viewport,density):
+   revealed=True;break
+ except AssertionError as exc:
+  print('Cannot safely interpret reveal target: '+str(exc),flush=True);break
+ if gesture_count==4:break
+ x1,y1,x2,y2=viewport;center=(x1+x2)//2
+ adb('shell','input','swipe',str(center),str(y1+int((y2-y1)*.75)),
+     str(center),str(y1+int((y2-y1)*.35)),'500')
+ time.sleep(.25)
 before=capture_disposable(before_root)
-print('Before single tap: exact Mappa button(s)',[describe(n) for n in exact],flush=True)
-print('Before single tap: scroll viewport(s)',[describe(n) for n in before_root.iter('node') if n.attrib.get('scrollable')=='true'][:4],flush=True)
-if len(exact)!=1:
- foreground_dialog_failure(before,capture_disposable(before_root))
- raise AssertionError('Expected unique enabled app-owned Mappa install button')
+if not revealed:
+ foreground_dialog_failure(initial,before)
+ raise AssertionError('Exact enabled Mappa button could not be safely revealed after at most four scroll gestures')
+print('Before single tap: exact safely revealed Mappa button',describe(exact[0]),flush=True)
+print('Before single tap: scroll viewport',describe(scrolls[0]),'density',density,flush=True)
 tap(exact[0])
 # Wait only for the exact app-owned confirmation. No repeat tap or dismissal.
 deadline=time.monotonic()+15;after_root=None;found=False
