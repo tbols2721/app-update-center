@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Optional hosted emulator acceptance: actual public signed previous APK; no real user device."""
-import os,re,pathlib,subprocess,tempfile,time,xml.etree.ElementTree as ET
+import os,re,pathlib,subprocess,tempfile,time,sys,xml.etree.ElementTree as ET
 SERIAL='emulator-5554'; UPDATER='io.github.tbols2721.appupdatecenter'; TARGET='io.github.tbols2721.mappaverbi'
 OLD_URL='https://github.com/tbols2721/mappaverbi/releases/download/android-v1.0.1031/MappaVerbi.apk'
 OLD_HASH='95681385eada3785c3a33ec555126114d9310bb65f524824a3eaa3ae75c91905'
@@ -13,18 +13,29 @@ def tree():
 def nodes():return list(tree().iter('node'))
 def tap(node):
  x1,y1,x2,y2=map(int,re.findall(r'\d+',node.attrib['bounds']));adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
-def wait_text(predicate,seconds=90,click=False):
- end=time.monotonic()+seconds
+def wait_text(predicate,seconds=90,click=False,stage="UI stage"):
+ end=time.monotonic()+seconds; last=[]
+ print("Waiting:",stage,flush=True)
  while time.monotonic()<end:
   try:
-   for n in nodes():
+   observed=nodes();last=[n.attrib.get("text","")[:160] for n in observed if n.attrib.get("text")]
+   for n in observed:
     if predicate(n):
      if click:tap(n)
      return n.attrib.get('text','')
   except (ET.ParseError,subprocess.SubprocessError):pass
   time.sleep(1)
- raise AssertionError('Expected UI stage not observed')
-def text_is(s):return lambda n:n.attrib.get('text')==s
+ print('Last visible disposable-emulator labels:',last[:40],flush=True)
+ try:
+  print('Installer permission state:',adb('shell','appops','get',UPDATER,'REQUEST_INSTALL_PACKAGES'),flush=True)
+  dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'update-center-failed-ui';dest.mkdir(exist_ok=True)
+  png=subprocess.run(['adb','-s',SERIAL,'exec-out','screencap','-p'],capture_output=True,check=True,timeout=20).stdout
+  (dest/'screen.png').write_bytes(png)
+  adb('shell','uiautomator','dump','/sdcard/update-center-live-test.xml')
+  (dest/'hierarchy.xml').write_text(adb('shell','cat','/sdcard/update-center-live-test.xml'))
+ except (OSError,subprocess.SubprocessError,KeyError) as e:print('Diagnostic capture unavailable:',type(e).__name__,flush=True)
+ raise AssertionError('Expected UI stage not observed: '+stage)
+def text_is(s):return lambda n:n.attrib.get('text','').casefold()==s.casefold()
 def version():
  details=adb('shell','dumpsys','package',TARGET);m=re.search(r'versionCode=(\d+)',details);assert m;first=re.search(r'firstInstallTime=([^\n]+)',details);assert first;return int(m.group(1)),first.group(1).strip()
 def open_app():adb('shell','am','start','-W','-n',UPDATER+'/.MainActivity');wait_text(text_is('App Update Center'))
@@ -37,18 +48,21 @@ with tempfile.TemporaryDirectory() as tmp:
  run('curl','--proto','=https','--proto-redir','=https','--tlsv1.2','--fail','--silent','--show-error','--location','--max-time','120','--max-filesize','25000000',OLD_URL,'-o',str(old),timeout=130)
  import hashlib
  assert hashlib.sha256(old.read_bytes()).hexdigest()==OLD_HASH;check_cert(old)
- adb('install','-r',str(old));adb('install','-r','app/build/outputs/apk/debug/app-debug.apk');before=version();assert before[0]==1031
- open_app();wait_text(text_is('Update all installed apps'),click=True)
- # Grant the ordinary unknown-source permission via its visible Settings UI; never appops/pm grant.
- wait_text(text_is('Open settings'),click=True)
- wait_text(lambda n:'Allow from this source'==n.attrib.get('text'),click=True)
- adb('shell','input','keyevent','4');wait_text(text_is('App Update Center'))
- def request():wait_text(text_is('Update all installed apps'),click=True)
- def system_button(names):return lambda n:n.attrib.get('text') in names and ('packageinstaller' in n.attrib.get('package','').lower() or 'permissioncontroller' in n.attrib.get('package','').lower())
- request();wait_text(system_button({'Cancel'}),seconds=240,click=True)
- wait_text(lambda n:'Install declined' in n.attrib.get('text',''),seconds=60);assert version()==before
- request();wait_text(system_button({'Update','Install'}),seconds=240,click=True)
- wait_text(lambda n:'Android confirmed' in n.attrib.get('text',''),seconds=90)
+ adb('install','-r',str(old));adb('install','-r',sys.argv[1] if len(sys.argv)>1 else 'app/build/outputs/apk/debug/app-debug.apk');before=version();assert before[0]==1031
+ open_app();wait_text(lambda n:'Installed 1.0.1031 (1031)' in n.attrib.get('text',''),stage='known prior app identity visible')
+ def request():wait_text(text_is('Update all installed apps'),click=True,stage='start installed-app queue')
+ def system_button(names):return lambda n:n.attrib.get('text','').casefold() in {x.casefold() for x in names} and ('packageinstaller' in n.attrib.get('package','').lower() or 'permissioncontroller' in n.attrib.get('package','').lower())
+ request()
+ # Some disposable emulator configurations already permit this installer. In either case,
+ # explicit system confirmation is mandatory; never grant permissions through shell/appops.
+ first=wait_text(lambda n:text_is('Open settings')(n) or system_button({'Cancel'})(n),seconds=240,click=True,stage='ordinary settings permission or first Android confirmation')
+ if first.casefold()=='open settings':
+  wait_text(text_is('Allow from this source'),click=True,stage='visible unknown-source permission')
+  adb('shell','input','keyevent','4');wait_text(text_is('App Update Center'),stage='return from settings')
+  request();wait_text(system_button({'Cancel'}),seconds=240,click=True,stage='decline Android package confirmation')
+ wait_text(lambda n:'Install declined' in n.attrib.get('text',''),seconds=60,stage='decline callback and no version change');assert version()==before
+ request();wait_text(system_button({'Update','Install'}),seconds=240,click=True,stage='approve Android package confirmation')
+ wait_text(lambda n:'Android confirmed' in n.attrib.get('text',''),seconds=90,stage='installed signer/identity callback')
  after=version();assert after[0]>before[0] and after[1]==before[1]
  path=adb('shell','pm','path',TARGET).splitlines()[0].removeprefix('package:');assert path.endswith('/base.apk')
  installed=pathlib.Path(tmp)/'installed.apk';adb('pull',path,str(installed));check_cert(installed)
