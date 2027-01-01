@@ -113,8 +113,53 @@ if individual is None:
  adb('shell','input','swipe',str((x1+x2)//2),str(y1+int((y2-y1)*.78)),str((x1+x2)//2),str(y1+int((y2-y1)*.40)),'500')
  individual=get('Install this app…')
 assert individual is not None and individual.attrib.get('enabled')=='true' and individual.attrib.get('content-desc')=='Install this app…: Mappa Verbi'
-tap(individual)
-assert get('Install Mappa Verbi?') is not None
+# Diagnose small-viewport interaction using the actual hierarchy immediately
+# before the single tap. Do not retry/tap again or change the scroll behavior.
+def capture_disposable(root):
+ xml=ET.tostring(root,encoding='utf-8') if root is not None else b''
+ png=b''
+ try:
+  png=subprocess.run(['adb','-s',serial,'exec-out','screencap','-p'],capture_output=True,check=True,timeout=10).stdout
+ except (OSError,subprocess.SubprocessError):
+  pass
+ return (xml if len(xml)<=256*1024 else b'',png if len(png)<=5*1024*1024 else b'')
+def describe(node):
+ return {k:node.attrib.get(k,'')[:160] for k in ('text','package','content-desc','class','resource-id','bounds','enabled','scrollable')}
+def foreground_dialog_failure(before,after):
+ dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'update-center-smoke-diagnostics'
+ dest.mkdir(exist_ok=True)
+ for stage,(xml,png) in [('before-tap',before),('after-tap',after)]:
+  if xml:(dest/(stage+'.xml')).write_bytes(xml)
+  if png:(dest/(stage+'.png')).write_bytes(png)
+before_root=tree()
+exact=[n for n in before_root.iter('node') if n.attrib.get('text')=='Install this app…'
+       and n.attrib.get('content-desc')=='Install this app…: Mappa Verbi'
+       and n.attrib.get('package')==pkg and n.attrib.get('enabled')=='true']
+before=capture_disposable(before_root)
+print('Before single tap: exact Mappa button(s)',[describe(n) for n in exact],flush=True)
+print('Before single tap: scroll viewport(s)',[describe(n) for n in before_root.iter('node') if n.attrib.get('scrollable')=='true'][:4],flush=True)
+if len(exact)!=1:
+ foreground_dialog_failure(before,capture_disposable(before_root))
+ raise AssertionError('Expected unique enabled app-owned Mappa install button')
+tap(exact[0])
+# Wait only for the exact app-owned confirmation. No repeat tap or dismissal.
+deadline=time.monotonic()+15;after_root=None;found=False
+while time.monotonic()<deadline:
+ try:
+  adb('shell','uiautomator','dump','/sdcard/update-center-test.xml',timeout=min(7,max(.1,deadline-time.monotonic())))
+  xml=adb('shell','cat','/sdcard/update-center-test.xml',timeout=min(3,max(.1,deadline-time.monotonic())))
+  after_root=ET.fromstring(xml)
+  if any(n.attrib.get('text')=='Install Mappa Verbi?' and n.attrib.get('package')==pkg for n in after_root.iter('node')):
+   found=True;break
+ except (ET.ParseError,subprocess.SubprocessError):
+  pass
+ time.sleep(min(.5,max(0,deadline-time.monotonic())))
+if after_root is not None:
+ print('After single tap: visible nodes',[
+  describe(n) for n in after_root.iter('node') if n.attrib.get('text') or n.attrib.get('scrollable')=='true'][:30],flush=True)
+if not found:
+ foreground_dialog_failure(before,capture_disposable(after_root))
+ raise AssertionError('Exact app-owned Mappa install confirmation not observed within 15 seconds after single tap')
 assert get('Android install permission') is None
 # Android may capitalize AlertDialog button text. Require its actual negative
 # button in this app's same dialog hierarchy, never a generic system prompt.
