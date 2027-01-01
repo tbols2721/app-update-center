@@ -7,6 +7,7 @@ on:
     types: [completed]
 permissions:
   contents: read
+  actions: read
 jobs:
   actual-update:
     if: github.ref == 'refs/heads/main' && github.repository == 'tbols2721/app-update-center' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main'))
@@ -25,7 +26,10 @@ jobs:
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with: {distribution: temurin, java-version: '17'}
       - run: tests/install-sdk-ci.sh
-      - run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug
+      - name: Verify exact main CI-built debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/debug-artifact.py live app-debug.apk
       - run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -34,7 +38,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: timeout --signal=TERM --kill-after=15s 12m python3 tests/live-update-android.py
+          script: timeout --signal=TERM --kill-after=15s 12m python3 tests/live-update-android.py app-debug.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:

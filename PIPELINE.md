@@ -16,3 +16,22 @@ The checked-in `versionName` and `versionCode` in app/build.gradle define the ne
 ## What remains to verify
 
 Corrected exact public main `e1dfa238` passed Android verification (source tests, Gradle build/lint, Gitleaks, built manifest, real API35 foreground smoke) and actual MappaVerbi signed update/decline acceptance. Runs 53153253314 and 53153278470 prove ordinary Android Settings permission, real OS decline, unchanged prior version, repeat approval, newer installed signer and first-install-time continuity on the disposable runner. This workflow's synthetic signer/manifest tests and exact new main signed acceptance must fail closed until verified. An actual signed release, final device verification and app-store distribution are not claimed. This project deliberately preserves Android's user-confirmation boundary: the updater cannot silently install, bypass unknown-source permission, or guarantee cancellation once Android commits a transaction; Android applies signature/version policy independent of updater checks. Refer to [Android SessionParams](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams), [GitHub release API](https://docs.github.com/en/rest/releases/releases), and [download-artifact](https://github.com/actions/download-artifact/tree/d3f86a106a0bac45b974a628896c90dbdf5c8093). The updater itself is not in its catalogue; obtain updates from this verified release page manually until a separate self-update trust review.
+
+### Debug artifact handoff for emulator tests
+
+The strict source build creates one debug APK per CI run attempt, after lint,
+dependency verification and APK permission checks. The debug manifest binds
+its exact checked-out source, run ID, attempt, byte length, SHA-256, package,
+version and single verified Android debug certificate. Both foreground smoke
+and main live-update acceptance consume that exact artifact, not a second
+Gradle build. They use a read-only Actions token for the fixed repository's
+API; the live gate additionally requires a successful exact protected-main
+push workflow and both successful attempt-specific required jobs. The
+artifact ID, name, SHA-256 ZIP digest, bounded two-file root schema and APK
+identity are checked before installation. A missing, expired, duplicate,
+mismatched or stale artifact stops the test. A failed CI attempt that did not
+produce a current-attempt artifact requires a full CI rerun, not reuse of a
+previous attempt. This APK is a disposable test build: it cannot replace the
+separate production unsigned/signed release jobs, and no release signing
+secrets are available to these tests. The real OS decline, approval, upgrade,
+and first-install-time continuity assertions are unchanged.

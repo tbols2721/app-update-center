@@ -6,6 +6,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: update-center-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -14,6 +15,8 @@ jobs:
     name: Trust policy, Android build and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      debug-artifact-id: ${{ steps.upload-debug.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {persist-credentials: false, fetch-depth: 0}
@@ -24,6 +27,7 @@ jobs:
           python3 tests/verify-source.py
           tests/test-policy.sh
           python3 tests/test-release-bundle.py
+          python3 tests/test-debug-artifact.py
           tests/test-release-plan.sh
           tests/test-release-inspect-report.sh
       - name: Verify wrapper and scan source/history for secrets
@@ -51,10 +55,13 @@ jobs:
           grep -F "uses-permission: name='android.permission.INTERNET'" "$RUNNER_TEMP/actual-permissions.txt"
           grep -F "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" "$RUNNER_TEMP/actual-permissions.txt"
           test "$(grep -c '^uses-permission:' "$RUNNER_TEMP/actual-permissions.txt")" = 2
+      - name: Bind debug build to exact CI source and identity
+        run: python3 tests/debug-artifact.py create app/build/outputs/apk/debug/app-debug.apk debug-out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload-debug
         with:
-          name: update-center-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: update-center-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          path: debug-out/
           if-no-files-found: error
           retention-days: 7
   emulator:
@@ -68,7 +75,11 @@ jobs:
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with: {distribution: temurin, java-version: '17'}
       - run: tests/install-sdk-ci.sh
-      - run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug
+      - name: Reuse independently verified same-run debug artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.source-and-build.outputs.debug-artifact-id }}
+        run: python3 tests/debug-artifact.py same-run app-debug.apk
       - run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -77,4 +88,4 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: timeout --signal=TERM --kill-after=15s 5m python3 tests/smoke-android.py app/build/outputs/apk/debug/app-debug.apk
+          script: timeout --signal=TERM --kill-after=15s 5m python3 tests/smoke-android.py app-debug.apk
