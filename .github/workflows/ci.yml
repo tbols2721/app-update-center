@@ -88,7 +88,7 @@ jobs:
           api-level: 35
           target: default
           arch: x86_64
-          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -no-audio -no-boot-anim -camera-back none
           disable-animations: true
           script: timeout --signal=TERM --kill-after=15s 5m python3 tests/smoke-android.py app-debug.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
