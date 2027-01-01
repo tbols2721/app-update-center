@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ <queries>
+  <package android:name="io.github.tbols2721.mappaverbi"/>
+  <package android:name="app.waylog.tracker"/>
+  <package android:name="dev.joseph.callguard"/>
+  <package android:name="io.github.tbols2721.budslocal"/>
+  <package android:name="io.github.tbols2721.ambientsounds"/>
+ </queries>
+ <application android:label="App Update Center" android:icon="@drawable/ic_update" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+  <receiver android:name=".InstallResultReceiver" android:exported="false"/>
+ </application>
+</manifest>

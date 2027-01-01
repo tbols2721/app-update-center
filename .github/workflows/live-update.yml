@@ -1,0 +1,27 @@
+name: Public signed app update acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-update:
+    if: github.ref == 'refs/heads/main' && github.repository == 'tbols2721/app-update-center'
+    name: Actual signed public APK update and decline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with: {distribution: temurin, java-version: '17'}
+      - run: tests/install-sdk-ci.sh
+      - run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug
+      - run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: timeout --signal=TERM --kill-after=15s 12m python3 tests/live-update-android.py

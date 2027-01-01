@@ -1,0 +1,75 @@
+name: Android verification
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: update-center-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-and-build:
+    name: Trust policy, Android build and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with: {distribution: temurin, java-version: '17'}
+      - name: Verify local source boundary and trust policy
+        run: |
+          python3 tests/verify-source.py
+          tests/test-policy.sh
+      - name: Verify wrapper and scan source/history for secrets
+        run: |
+          echo '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+          scanner="$(mktemp -d)"
+          trap 'rm -rf "$scanner"' EXIT
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --max-time 120 https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz -o "$scanner/gitleaks.tar.gz"
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $scanner/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$scanner/gitleaks.tar.gz" -C "$scanner" gitleaks
+          printf '[extend]\nuseDefault = true\n' > "$scanner/config.toml"
+          touch "$scanner/empty.ignore"
+          for mode in dir git; do "$scanner/gitleaks" "$mode" . --redact --no-banner --config "$scanner/config.toml" --gitleaks-ignore-path "$scanner/empty.ignore" --ignore-gitleaks-allow; done
+      - run: tests/install-sdk-ci.sh
+      - name: Build and lint with strict dependency verification
+        run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleRelease
+      - name: Inspect APK permissions and manifest
+        run: |
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$aapt" dump badging "$apk" | grep -F "package: name='io.github.tbols2721.appupdatecenter'"
+          "$aapt" dump permissions "$apk" | sort > "$RUNNER_TEMP/actual-permissions.txt"
+          grep -F "uses-permission: name='android.permission.INTERNET'" "$RUNNER_TEMP/actual-permissions.txt"
+          grep -F "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" "$RUNNER_TEMP/actual-permissions.txt"
+          test "$(grep -c '^uses-permission:' "$RUNNER_TEMP/actual-permissions.txt")" = 2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: update-center-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+  emulator:
+    name: Android foreground smoke
+    runs-on: ubuntu-24.04
+    needs: source-and-build
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with: {distribution: temurin, java-version: '17'}
+      - run: tests/install-sdk-ci.sh
+      - run: ./gradlew --dependency-verification strict --no-daemon --console=plain --max-workers=2 :app:assembleDebug
+      - run: sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: timeout --signal=TERM --kill-after=15s 5m python3 tests/smoke-android.py app/build/outputs/apk/debug/app-debug.apk
