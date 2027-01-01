@@ -12,7 +12,9 @@ printf '%s\n' "$PIN" > release/signing-cert.sha256
 cat > sdk/build-tools/35.0.0/aapt <<'MOCK'
 #!/usr/bin/env bash
 if [[ "$2" == badging ]]; then
- printf "%s\n" "package: name='io.github.tbols2721.appupdatecenter' versionCode='1' versionName='0.1.0'" "sdkVersion:'33'" "targetSdkVersion:'35'"
+ code=$(sed -n 's/^[[:space:]]*versionCode \([0-9]*\)$/\1/p' app/build.gradle)
+ version=$(sed -n "s/^[[:space:]]*versionName '\([^']*\)'$/\1/p" app/build.gradle)
+ printf "%s\n" "package: name='io.github.tbols2721.appupdatecenter' versionCode='$code' versionName='$version'" "sdkVersion:'33'" "targetSdkVersion:'35'"
 elif [[ "$2" == permissions ]]; then
  printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'"
 else exit 1; fi
