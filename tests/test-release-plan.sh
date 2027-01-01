@@ -40,7 +40,7 @@ case "$*" in
   *releases?per_page*)
     case "$mode" in
       malformed) printf 'malformed\n';;
-      prior|insert|draft|same) printf 'v0.0.8\tfalse\tfalse\t1\n';;
+      prior|insert|draft|same|oversize) printf 'v0.0.8\tfalse\tfalse\t1\n';;
     esac
     case "$mode" in
       insert) printf 'v0.0.9\tfalse\tfalse\t2\n';;
@@ -49,7 +49,7 @@ case "$*" in
     esac;;
   *git/matching-refs/tags/v*)
     case "$mode" in
-      prior|insert|draft|same) printf 'refs/tags/v0.0.8\tcommit\t%s\n' "$OLDER";;
+      prior|insert|draft|same|oversize) printf 'refs/tags/v0.0.8\tcommit\t%s\n' "$OLDER";;
       fail) exit 2;;
     esac
     case "$mode" in
@@ -58,7 +58,7 @@ case "$*" in
     esac;;
   *compare/*) printf 'ahead\n';;
   "release view "*)
-    tag="$3";printf '%s\n' SHA256SUMS release.json "app-update-center-${tag#v}.apk";;
+    tag="$3"; for f in SHA256SUMS release.json "app-update-center-${tag#v}.apk"; do size=$(stat -c %s "$FIXTURES/$tag/$f"); if [[ "$mode" == oversize && "$f" == release.json ]]; then size=16385; fi; printf '%s\t%s\n' "$f" "$size"; done;;
   "release download "*)
     tag="$3";shift 3
     while (($#));do
@@ -71,7 +71,7 @@ MOCK
 chmod +x bin/gh
 [[ "$(release/plan.sh out)" == true ]]
 [[ "$(release/plan.sh plan-only out/plan.json)" == true ]]
-for mode in malformed orphan fail no-live; do
+for mode in malformed orphan fail no-live oversize; do
   if MODE="$mode" release/plan.sh plan-only out/plan.json; then echo "Accepted invalid plan $mode";exit 1;fi
 done
 if MODE=prior release/plan.sh plan-only out/plan.json; then echo 'Accepted changed first-release predecessor';exit 1;fi

@@ -32,8 +32,15 @@ while IFS=$'\t' read -r prior draft pre rid; do
   fi
   [[ "$(gh api "repos/$REPO/compare/$prev_source...$SOURCE" --jq .status)" =~ ^(ahead|identical)$ ]]
   mkdir "$tmp/prior"
-  gh release view "$prior" --repo "$REPO" --json assets --jq '.assets[].name' | sort >"$tmp/prior-assets"
-  printf '%s\n' "app-update-center-${prior#v}.apk" SHA256SUMS release.json | sort | cmp - "$tmp/prior-assets"
+  gh release view "$prior" --repo "$REPO" --json assets --jq '.assets[] | [.name,.size] | @tsv' >"$tmp/prior-assets"
+  python3 - "$tmp/prior-assets" "app-update-center-${prior#v}.apk" <<'PYASSET'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]);apk=sys.argv[2]
+limits={apk:50*1024*1024,"SHA256SUMS":16384,"release.json":16384}
+rows=[x.split("\t") for x in p.read_text().splitlines()]
+assert len(rows)==len(limits) and {x[0] for x in rows}==set(limits)
+assert all(len(x)==2 and x[1].isascii() and x[1].isdigit() and len(x[1])<=9 and 0<int(x[1])<=limits[x[0]] for x in rows), "Prior release asset size out of bounds"
+PYASSET
   gh release download "$prior" --repo "$REPO" --pattern release.json --pattern SHA256SUMS --pattern "app-update-center-${prior#v}.apk" --dir "$tmp/prior" >&2
   oldcode="$(python3 - "$tmp/prior" "${prior#v}" "$version" "$pin" "$code" "$prev_source" <<'PY'
 import hashlib,json,pathlib,sys
@@ -44,6 +51,7 @@ def unique(pairs):
   if k in out: raise ValueError("Duplicate JSON key")
   out[k]=v
  return out
+assert 0<(p/"release.json").stat().st_size<=16384 and 0<(p/"SHA256SUMS").stat().st_size<=16384
 m=json.loads((p/"release.json").read_text(),object_pairs_hook=unique);assert type(m["schema"]) is int
 apk=p/f"app-update-center-{v}.apk";assert apk.stat().st_size<=50*1024*1024
 digest=hashlib.sha256(apk.read_bytes()).hexdigest()

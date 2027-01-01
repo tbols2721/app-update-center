@@ -42,6 +42,7 @@ elif [[ "$mode" == signed || "$mode" == prior ]]; then
   [[ "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' <<<"$actual")" == 1 ]]
   grep -qx "Signer #1 certificate SHA-256 digest: $pin" <<<"$actual"
   v2="$("$tools/apksigner" verify --min-sdk-version 24 --max-sdk-version 27 --verbose --print-certs "$apk")"
+  [[ "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' <<<"$v2")" == 1 ]]
   grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$v2"
   grep -qx "Signer #1 certificate SHA-256 digest: $pin" <<<"$v2"
   grep -qx 'Verified using v3 scheme (APK Signature Scheme v3): true' <<<"$actual"

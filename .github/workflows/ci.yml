@@ -25,6 +25,7 @@ jobs:
           tests/test-policy.sh
           python3 tests/test-release-bundle.py
           tests/test-release-plan.sh
+          tests/test-release-inspect-report.sh
       - name: Verify wrapper and scan source/history for secrets
         run: |
           echo '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
