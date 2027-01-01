@@ -13,13 +13,20 @@ public final class ChangelogTest {
         String history=Changelog.read(new ByteArrayInputStream(data));
         require(java.util.Arrays.equals(data,Files.readAllBytes(Path.of("app/src/main/assets/CHANGELOG.md"))));
         var entries=Changelog.parse(history);
-        require(entries.size()==2&&entries.get(0).version().equals("0.1.1")&&entries.get(0).code()==2);
-        require(entries.get(1).version().equals("0.1.0")&&entries.get(1).code()==1);
-        String text=Changelog.display(history,"0.1.1",2);
-        require(text.startsWith("Installed version 0.1.1 (2)"));
-        require(text.contains(entries.get(0).notes())&&text.contains(entries.get(1).notes()));
-        reject(()->Changelog.display(history,"0.1.0",2));
-        reject(()->Changelog.display(history,"0.1.1",1));
+        String gradle=Files.readString(Path.of("app/build.gradle"));
+        var v=java.util.regex.Pattern.compile("(?m)^\\s*versionName '([^']+)'$").matcher(gradle);
+        var c=java.util.regex.Pattern.compile("(?m)^\\s*versionCode ([0-9]+)$").matcher(gradle);
+        require(v.find()&&c.find());
+        String version=v.group(1);long code=Long.parseLong(c.group(1));
+        require(entries.size()>=2&&entries.get(0).version().equals(version)&&entries.get(0).code()==code);
+        var oldest=entries.get(entries.size()-1);
+        require(oldest.version().equals("0.1.0")&&oldest.code()==1);
+        require(oldest.notes().contains("Initial Android release for checking and updating five explicitly supported apps."));
+        String text=Changelog.display(history,version,code);
+        require(text.startsWith("Installed version "+version+" ("+code+")"));
+        for(var entry:entries)require(text.contains(entry.notes()));
+        reject(()->Changelog.display(history,"0.0.0",code));
+        reject(()->Changelog.display(history,version,0));
         reject(()->Changelog.read(new ByteArrayInputStream(new byte[Changelog.MAX_BYTES+1])));
         for(String bad:new String[]{"",history+"\n",history.replace("(2)","(1)"),history.replace("0.1.1","0.1.0"),history.replace("- Added an","-  Added an"),history.replace("Added an","Added\r an"),history.replace("Added an","Added\t an"),history.replace("- Added an","# Added an"),history.substring(0,history.length()-1),history.replace("Added an","Added @person"),history.replace("Added an","Added WWW.example.com"),history.replace("Added an","Added HTTPS:example.com"),history.replace("Added an","Added <img>"),history.replace("Added an","Added **text**"),history.replace("Added an","Added \u202Etext")})
             reject(()->Changelog.parse(bad));

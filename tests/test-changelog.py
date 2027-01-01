@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import importlib.util,pathlib,tempfile,unittest,zipfile
+import importlib.util,pathlib,re,tempfile,unittest,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("changelog",ROOT/"release/changelog.py")
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -7,10 +7,15 @@ class ChangelogTest(unittest.TestCase):
     def test_exact_current(self):
         data,entry=m.current()
         self.assertEqual(data,(ROOT/"app/src/main/assets/CHANGELOG.md").read_bytes())
-        self.assertEqual(entry[:2],("0.1.1",2))
-        self.assertIn("What's new",entry[2])
-        self.assertEqual(m.parse(data)[-1][:2],("0.1.0",1))
-        self.assertTrue(m.body(entry).startswith("## 0.1.1 (2)\n"))
+        gradle=(ROOT/"app/build.gradle").read_text()
+        version=re.search(r"^\s*versionName '([^']+)'$",gradle,re.M)[1]
+        code=int(re.search(r"^\s*versionCode ([0-9]+)$",gradle,re.M)[1])
+        self.assertEqual(entry[:2],(version,code))
+        self.assertTrue(entry[2])
+        oldest=m.parse(data)[-1]
+        self.assertEqual(oldest[:2],("0.1.0",1))
+        self.assertIn("Initial Android release for checking and updating five explicitly supported apps.",oldest[2])
+        self.assertTrue(m.body(entry).startswith(f"## {version} ({code})\n"))
     def test_malformed(self):
         valid=m.current()[0]
         for bad in (b"",b"\x00",b"x"*32769,valid.replace(b"(2)",b"(1)",1),
@@ -38,20 +43,20 @@ class ChangelogTest(unittest.TestCase):
                     warnings.simplefilter("ignore");z.writestr("assets/CHANGELOG.md",data)
             with self.assertRaises(ValueError):m.verify_apk(path,data)
     def test_release_metadata(self):
-        expected=m.body(m.current()[1])
+        entry=m.current()[1];expected=m.body(entry)
         m.verify_body(expected,expected)
         m.verify_body(expected[:-1],expected)
-        for bad in ("",expected.replace("0.1.1","0.1.0"),expected.replace("Added","Removed",1),expected+"\n",expected+"malicious"):
+        for bad in ("",expected.replace(f"## {entry[0]} ({entry[1]})","## 0.0.0 (1)"),expected.replace(entry[2],"Different notes.",1),expected+"\n",expected+"malicious"):
             with self.assertRaises(ValueError):m.verify_body(bad,expected)
     def test_asset_gradle_mismatch(self):
-        data,_=m.current()
+        data,entry=m.current()
         with tempfile.TemporaryDirectory() as t:
             d=pathlib.Path(t);(d/"app/src/main/assets").mkdir(parents=True)
             (d/"CHANGELOG.md").write_bytes(data)
             (d/"app/src/main/assets/CHANGELOG.md").write_bytes(data)
             (d/"app/build.gradle").write_text(" versionCode 1\n versionName '0.1.0'\n")
             with self.assertRaises(ValueError):m.current(d)
-            (d/"app/build.gradle").write_text(" versionCode 2\n versionName '0.1.1'\n")
+            (d/"app/build.gradle").write_text(f" versionCode {entry[1]}\n versionName '{entry[0]}'\n")
             m.current(d)
             (d/"app/src/main/assets/CHANGELOG.md").write_bytes(data+b"\n")
             with self.assertRaises(ValueError):m.current(d)
