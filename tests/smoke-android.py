@@ -131,7 +131,35 @@ def check_history():
  assert len(close)==1
  tap(close[0])
  wait_ready('offline changelog closed')
-check_history()
+# Explicitly exercise disconnected rendering on this disposable emulator.
+# Verify transport state and default-network removal; restore the previous
+# radio settings even if the UI assertion fails, before live acceptance runs.
+def default_network():
+ result=adb('shell','dumpsys','connectivity')
+ matches=re.findall(r'^\s*Active default network:\s*(none|[0-9]+)\s*$',result,re.M|re.I)
+ assert len(matches)==1,'Unable to establish actual emulator network state'
+ return matches[0].casefold()
+def wait_network(offline):
+ deadline=time.monotonic()+20
+ while time.monotonic()<deadline:
+  if (default_network()=='none')==offline:return
+  time.sleep(.5)
+ raise AssertionError('Disposable emulator network state did not settle')
+def check_history_disconnected():
+ wifi=adb('shell','settings','get','global','wifi_on').strip()
+ data=adb('shell','settings','get','global','mobile_data').strip()
+ assert wifi in ('0','1') and data in ('0','1'),'Unknown disposable radio state'
+ initially_offline=default_network()=='none'
+ try:
+  adb('shell','svc','wifi','disable')
+  adb('shell','svc','data','disable')
+  wait_network(True)
+  check_history()
+ finally:
+  adb('shell','svc','wifi','enable' if wifi=='1' else 'disable')
+  adb('shell','svc','data','enable' if data=='1' else 'disable')
+  wait_network(initially_offline)
+check_history_disconnected()
 batch=get('Update all installed apps');assert batch is not None and batch.attrib.get('enabled')=='false'
 assert any('5 not installed' in t and '0 installed apps selected' in t for t in texts())
 tap(batch)

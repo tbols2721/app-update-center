@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import importlib.util,pathlib,re,tempfile,unittest,zipfile
+import importlib.util,json,pathlib,re,subprocess,sys,tempfile,unittest,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("changelog",ROOT/"release/changelog.py")
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -42,6 +42,27 @@ class ChangelogTest(unittest.TestCase):
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore");z.writestr("assets/CHANGELOG.md",data)
             with self.assertRaises(ValueError):m.verify_apk(path,data)
+    def test_raw_nul_member_alias(self):
+        data,_=m.current()
+        with tempfile.TemporaryDirectory() as t:
+            path=pathlib.Path(t)/"fixture.apk"
+            with zipfile.ZipFile(path,"w") as z:z.writestr("assets/CHANGELOG.mdZX",data)
+            raw=path.read_bytes()
+            self.assertEqual(raw.count(b"assets/CHANGELOG.mdZX"),2)
+            path.write_bytes(raw.replace(b"assets/CHANGELOG.mdZX",b"assets/CHANGELOG.md\x00X"))
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual(z.infolist()[0].filename,"assets/CHANGELOG.md")
+                self.assertNotEqual(z.infolist()[0].orig_filename,z.infolist()[0].filename)
+            with self.assertRaisesRegex(ValueError,"ambiguous"):m.verify_apk(path,data)
+    def test_duplicate_body_keys_cli(self):
+        expected=m.body(m.current()[1])
+        args=[sys.executable,str(ROOT/"release/changelog.py"),"--verify-body"]
+        def run(raw):return subprocess.run(args,input=raw,text=True,capture_output=True,timeout=15)
+        self.assertEqual(run(json.dumps({"body":expected})).returncode,0)
+        raw='{"body":"different","body":'+json.dumps(expected)+'}'
+        bad=run(raw)
+        self.assertNotEqual(bad.returncode,0)
+        self.assertIn("Duplicate release metadata key",bad.stderr)
     def test_release_metadata(self):
         entry=m.current()[1];expected=m.body(entry)
         m.verify_body(expected,expected)

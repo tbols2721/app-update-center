@@ -40,7 +40,11 @@ def current(root=ROOT):
     return canonical,entries[0]
 def verify_apk(apk,canonical):
     with zipfile.ZipFile(apk) as z:
-        items=[x for x in z.infolist() if x.filename=="assets/CHANGELOG.md"]
+        members=z.infolist()
+        if any(x.orig_filename!=x.filename or "\x00" in x.orig_filename for x in members):
+            raise ValueError("APK archive has ambiguous member name")
+        if len({x.filename for x in members})!=len(members):raise ValueError("APK archive has duplicate member name")
+        items=[x for x in members if x.filename=="assets/CHANGELOG.md"]
         if len(items)!=1 or items[0].file_size!=len(canonical):raise ValueError("APK changelog missing or size differs")
         with z.open(items[0]) as payload:
             if payload.read(MAX_BYTES+1)!=canonical:raise ValueError("APK changelog differs")
@@ -50,6 +54,12 @@ def body(entry):
 def verify_body(actual,expected):
     # The API/CLI may strip exactly the terminal newline. Nothing else may change.
     if actual not in (expected,expected[:-1]):raise ValueError("GitHub release body differs from reviewed current notes")
+def unique_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError("Duplicate release metadata key")
+        result[key]=value
+    return result
 def main():
     cli=argparse.ArgumentParser()
     cli.add_argument("--apk",type=pathlib.Path)
@@ -66,7 +76,7 @@ def main():
     if args.verify_body:
         raw=sys.stdin.buffer.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES:raise ValueError("GitHub release body size")
-        obj=json.loads(raw)
+        obj=json.loads(raw,object_pairs_hook=unique_object)
         if not isinstance(obj,dict) or not isinstance(obj.get("body"),str):raise ValueError("GitHub release body format")
         verify_body(obj["body"],body(entry))
     print("Release history, version and requested checks verified")
