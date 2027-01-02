@@ -29,7 +29,7 @@ def wait_text(predicate,seconds=90,click=False,stage="UI stage"):
  print('Last visible disposable-emulator labels:',last[:40],flush=True)
  try:
   print('Installer permission state:',adb('shell','appops','get',UPDATER,'REQUEST_INSTALL_PACKAGES'),flush=True)
-  try:print('Disposable default network state:',network_state(adb),flush=True)
+  try:print('Disposable default network state:',network_state(adb)[1],flush=True)
   except (ValueError,OSError,subprocess.SubprocessError):print('Disposable default network state unavailable',flush=True)
   dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'update-center-failed-ui';dest.mkdir(exist_ok=True)
   png=subprocess.run(['adb','-s',SERIAL,'exec-out','screencap','-p'],capture_output=True,check=True,timeout=20).stdout

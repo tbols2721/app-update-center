@@ -61,7 +61,7 @@ radio settings in a finally block. Before live release acceptance the test
 requires the exact current default network to report INTERNET and VALIDATED
 (Android connectivity service dump), plus bounded zero-I/O TCP reachability
 to the three already allowlisted public GitHub hostnames on port 443. It
-rechecks the default route after the probe. This is a test-runner readiness
+rechecks the same validated default route identity after the probe. This is a test-runner readiness
 precondition only, not TLS/HTTP metadata, APK integrity or install proof;
 the real app must still fetch and verify the release and complete both actual
 Android installation prompts. Unknown state or unreachable endpoint fails

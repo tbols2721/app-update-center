@@ -8,14 +8,14 @@ def dump(default='100',caps='INTERNET&VALIDATED',extra=''):
 
 class ReadinessTest(unittest.TestCase):
     def test_exact_default_validation(self):
-        self.assertEqual(default_state(dump()),'validated')
-        self.assertEqual(default_state(dump('none')),'offline')
-        self.assertEqual(default_state(dump(caps='INTERNET&NOT_VALIDATED')),'unvalidated')
-        self.assertEqual(default_state(dump('101')),'unknown')
-        self.assertEqual(default_state(dump(caps='INTERNET',extra='NetworkAgentInfo{network{101} nc{[ Transports: WIFI Capabilities: INTERNET&VALIDATED]}}\n')),'unvalidated')
-        self.assertEqual(default_state(dump(caps='VALIDATED')),'unvalidated')
-        self.assertEqual(default_state(dump().replace(' nc{',' other{')),'unknown')
-        self.assertEqual(default_state(dump(extra='NetworkAgentInfo{network{100} nc{[ Capabilities: INTERNET&VALIDATED]}}\n')),'unknown')
+        self.assertEqual(default_state(dump()),('100','validated'))
+        self.assertEqual(default_state(dump('none')),(None,'offline'))
+        self.assertEqual(default_state(dump(caps='INTERNET&NOT_VALIDATED')),('100','unvalidated'))
+        self.assertEqual(default_state(dump('101')),('101','unknown'))
+        self.assertEqual(default_state(dump(caps='INTERNET',extra='NetworkAgentInfo{network{101} nc{[ Transports: WIFI Capabilities: INTERNET&VALIDATED]}}\n')),('100','unvalidated'))
+        self.assertEqual(default_state(dump(caps='VALIDATED')),('100','unvalidated'))
+        self.assertEqual(default_state(dump().replace(' nc{',' other{')),('100','unknown'))
+        self.assertEqual(default_state(dump(extra='NetworkAgentInfo{network{100} nc{[ Capabilities: INTERNET&VALIDATED]}}\n')),('100','unknown'))
         with self.assertRaises(ValueError): default_state(dump()+'Active default network: 101\n')
     def test_wait_for_validated_and_fixed_endpoints(self):
         elapsed=[0.0];calls=[];states=iter([dump(caps='INTERNET'),dump(),dump()])
@@ -27,6 +27,16 @@ class ReadinessTest(unittest.TestCase):
             return ''
         wait_online(adb,3,clock=lambda:elapsed[0],sleep=lambda n:elapsed.__setitem__(0,elapsed[0]+n))
         self.assertEqual([args[-2] for args in calls if args[1]=='toybox'],list(HOSTS))
+    def test_different_validated_default_id_never_passes(self):
+        elapsed=[0.0];checks=[0]
+        def adb(*args,timeout):
+            if args==('shell','dumpsys','connectivity'):
+                checks[0]+=1
+                return dump() if checks[0]%2 else dump().replace('100','101')
+            return ''
+        with self.assertRaisesRegex(AssertionError,'default route changed') as error:
+            wait_online(adb,2,clock=lambda:elapsed[0],sleep=lambda n:elapsed.__setitem__(0,elapsed[0]+n))
+        self.assertNotIn('100',str(error.exception));self.assertNotIn('101',str(error.exception))
     def test_unreachable_and_route_change_never_pass(self):
         for route_change in (False,True):
             elapsed=[0.0];checks=[0]

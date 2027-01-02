@@ -10,15 +10,15 @@ def default_state(dump):
     matches=re.findall(r'^\s*Active default network:\s*(none|[0-9]+)\s*$',dump,re.M|re.I)
     if len(matches)!=1:raise ValueError('Ambiguous disposable default network')
     identifier=matches[0].casefold()
-    if identifier=='none':return 'offline'
+    if identifier=='none':return None,'offline'
     # Current Networks is a list of NetworkAgentInfo.toString() values.
     # Match the exact current net ID, not other agents or request history.
     lines=re.findall(r'^\s*NetworkAgentInfo\{network\{'+re.escape(identifier)+r'\}[^\r\n]*$',dump,re.M)
-    if len(lines)!=1 or lines[0].count(' nc{')!=1:return 'unknown'
+    if len(lines)!=1 or lines[0].count(' nc{')!=1:return identifier,'unknown'
     caps=re.findall(r'\bCapabilities:\s*([A-Z0-9_]+(?:&[A-Z0-9_]+)*)',lines[0].split(' nc{',1)[-1])
-    if len(caps)!=1:return 'unknown'
+    if len(caps)!=1:return identifier,'unknown'
     values=set(caps[0].split('&'))
-    return 'validated' if {'INTERNET','VALIDATED'}<=values else 'unvalidated'
+    return identifier,('validated' if {'INTERNET','VALIDATED'}<=values else 'unvalidated')
 
 def network_state(adb,timeout=10):
     return default_state(adb('shell','dumpsys','connectivity',timeout=timeout))
@@ -37,7 +37,7 @@ def wait_online(adb,seconds=45,clock=time.monotonic,sleep=time.sleep):
     last='unknown';reachable=False
     while clock()<deadline:
         try:
-            last=network_state(adb,timeout=max(.1,min(5,deadline-clock())))
+            identifier,last=network_state(adb,timeout=max(.1,min(5,deadline-clock())))
             reachable=False
             if last=='validated':
                 # Bound the entire probe sequence, not merely each socket.
@@ -49,10 +49,11 @@ def wait_online(adb,seconds=45,clock=time.monotonic,sleep=time.sleep):
                 if reachable:
                     # A route can change during a probe. Recheck exact
                     # validated default state before declaring readiness.
-                    last=network_state(adb,timeout=max(.1,min(5,deadline-clock())))
-                    if last=='validated' and clock()<deadline:
+                    confirmed,last=network_state(adb,timeout=max(.1,min(5,deadline-clock())))
+                    if confirmed==identifier and last=='validated' and clock()<deadline:
                         print('Disposable network validated; fixed public GitHub endpoints TCP reachable',flush=True)
                         return
+                    if confirmed!=identifier:last='default route changed'
         except (subprocess.SubprocessError,OSError,ValueError):last='unknown'
         sleep(min(.5,max(0,deadline-clock())))
     raise AssertionError('Disposable emulator online readiness failed; default='+last+', fixed endpoints reachable='+str(reachable))
