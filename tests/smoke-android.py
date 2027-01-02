@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable emulator only; no account or actual release network fetch."""
 import os,pathlib,re,subprocess,sys,time,xml.etree.ElementTree as ET
+from emulator_network import network_state,wait_online
 serial='emulator-5554'
 devices=subprocess.check_output(['adb','devices'],text=True,timeout=15).splitlines()[1:]
 assert [row.split() for row in devices if row.strip()]==[[serial,'device']], 'requires exactly one disposable emulator'
@@ -159,6 +160,7 @@ def check_history_disconnected():
   adb('shell','svc','wifi','enable' if wifi=='1' else 'disable')
   adb('shell','svc','data','enable' if data=='1' else 'disable')
   wait_network(initially_offline)
+  if not initially_offline:wait_online(adb)
 check_history_disconnected()
 batch=get('Update all installed apps');assert batch is not None and batch.attrib.get('enabled')=='false'
 assert any('5 not installed' in t and '0 installed apps selected' in t for t in texts())

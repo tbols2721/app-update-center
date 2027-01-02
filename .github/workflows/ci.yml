@@ -27,6 +27,7 @@ jobs:
           python3 tests/verify-source.py
           python3 release/changelog.py
           python3 tests/test-changelog.py
+          python3 tests/test-emulator-network.py
           tests/test-policy.sh
           python3 tests/test-release-bundle.py
           python3 tests/test-debug-artifact.py

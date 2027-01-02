@@ -52,3 +52,19 @@ publication and in the published release afterward. Existing immutable releases
 remain unchanged (the first release predates this notes-body convention).
 The signed emulator gate additionally checks that an available previous signed
 updater installs in place and its original installation time remains unchanged.
+
+### Disposable emulator connectivity after offline history
+
+The history smoke deliberately disables both radios and verifies no active
+default network before reading the packaged notes. It restores the initial
+radio settings in a finally block. Before live release acceptance the test
+requires the exact current default network to report INTERNET and VALIDATED
+(Android connectivity service dump), plus bounded zero-I/O TCP reachability
+to the three already allowlisted public GitHub hostnames on port 443. It
+rechecks the default route after the probe. This is a test-runner readiness
+precondition only, not TLS/HTTP metadata, APK integrity or install proof;
+the real app must still fetch and verify the release and complete both actual
+Android installation prompts. Unknown state or unreachable endpoint fails
+closed. No additional app permissions, application network requests, secrets
+or installation trust changes. The test reports only readiness status, not
+raw network dumps or endpoint addresses.
