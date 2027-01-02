@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Optional hosted emulator acceptance: actual public signed previous APK; no real user device."""
 import os,re,pathlib,subprocess,tempfile,time,sys,xml.etree.ElementTree as ET
+from emulator_network import network_state,wait_online
 SERIAL='emulator-5554'; UPDATER='io.github.tbols2721.appupdatecenter'; TARGET='io.github.tbols2721.mappaverbi'
 OLD_URL='https://github.com/tbols2721/mappaverbi/releases/download/android-v1.0.1031/MappaVerbi.apk'
 OLD_HASH='95681385eada3785c3a33ec555126114d9310bb65f524824a3eaa3ae75c91905'
@@ -28,6 +29,8 @@ def wait_text(predicate,seconds=90,click=False,stage="UI stage"):
  print('Last visible disposable-emulator labels:',last[:40],flush=True)
  try:
   print('Installer permission state:',adb('shell','appops','get',UPDATER,'REQUEST_INSTALL_PACKAGES'),flush=True)
+  try:print('Disposable default network state:',network_state(adb)[1],flush=True)
+  except (ValueError,OSError,subprocess.SubprocessError):print('Disposable default network state unavailable',flush=True)
   dest=pathlib.Path(os.environ['RUNNER_TEMP'])/'update-center-failed-ui';dest.mkdir(exist_ok=True)
   png=subprocess.run(['adb','-s',SERIAL,'exec-out','screencap','-p'],capture_output=True,check=True,timeout=20).stdout
   (dest/'screen.png').write_bytes(png)
@@ -52,7 +55,9 @@ with tempfile.TemporaryDirectory() as tmp:
  assert hashlib.sha256(old.read_bytes()).hexdigest()==OLD_HASH;check_cert(old)
  adb('install','-r',str(old));adb('install','-r',sys.argv[1] if len(sys.argv)>1 else 'app/build/outputs/apk/debug/app-debug.apk');before=version();assert before[0]==1031
  open_app();wait_text(lambda n:'Installed 1.0.1031 (1031)' in n.attrib.get('text',''),stage='known prior app identity visible')
- def request():wait_text(text_is('Update all installed apps'),click=True,stage='start installed-app queue')
+ def request():
+  wait_online(adb)
+  wait_text(text_is('Update all installed apps'),click=True,stage='start installed-app queue')
  def system_button(names):return lambda n:n.attrib.get('text','').casefold() in {x.casefold() for x in names} and ('packageinstaller' in n.attrib.get('package','').lower() or 'permissioncontroller' in n.attrib.get('package','').lower())
  request()
  # Some disposable emulator configurations already permit this installer. In either case,
